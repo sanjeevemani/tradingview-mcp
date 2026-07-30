@@ -10,7 +10,7 @@ const c = await CDP({ host: 'localhost', port: 9222, target: t.id });
 await c.Runtime.enable();
 
 const src = (await c.Runtime.evaluate({
-  expression: '(function(){var c=document.querySelector(".monaco-editor.pine-editor-monaco");if(!c)return null;var el=c;var fk;for(var i=0;i<20;i++){if(!el)break;fk=Object.keys(el).find(function(k){return k.startsWith("__reactFiber$")});if(fk)break;el=el.parentElement}if(!fk)return null;var cur=el[fk];for(var d=0;d<15;d++){if(!cur)break;if(cur.memoizedProps&&cur.memoizedProps.value&&cur.memoizedProps.value.monacoEnv){var env=cur.memoizedProps.value.monacoEnv;if(env.editor&&typeof env.editor.getEditors==="function"){var eds=env.editor.getEditors();if(eds.length>0)return eds[0].getValue()}}cur=cur.return}return null})()',
+  expression: '(function(){var cs=document.querySelectorAll(".monaco-editor.pine-editor-monaco");var c=null;for(var k=0;k<cs.length;k++){if(cs[k].offsetParent!==null){c=cs[k];break}}if(!c)c=cs[0];if(!c)return null;var el=c;var fk;for(var i=0;i<20;i++){if(!el)break;fk=Object.keys(el).find(function(k){return k.startsWith("__reactFiber$")});if(fk)break;el=el.parentElement}if(!fk)return null;var cur=el[fk];for(var d=0;d<15;d++){if(!cur)break;if(cur.memoizedProps&&cur.memoizedProps.value&&cur.memoizedProps.value.monacoEnv){var env=cur.memoizedProps.value.monacoEnv;if(env.editor&&typeof env.editor.getEditors==="function"){var eds=env.editor.getEditors();var chosen=null;for(var e=0;e<eds.length;e++){var dom=eds[e].getDomNode&&eds[e].getDomNode();if(!dom)continue;if(dom===c){chosen=eds[e];break}if(!chosen&&dom.offsetParent!==null)chosen=eds[e]}if(chosen)return chosen.getValue()}}cur=cur.return}return null})()',
   returnByValue: true,
 })).result?.value;
 

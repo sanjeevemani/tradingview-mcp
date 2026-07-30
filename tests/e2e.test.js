@@ -698,7 +698,12 @@ describe('TradingView MCP — Full E2E (70 tools)', () => {
 
     const FIND_MONACO = `
       (function findMonacoEditor() {
-        var container = document.querySelector('.monaco-editor.pine-editor-monaco');
+        var containers = document.querySelectorAll('.monaco-editor.pine-editor-monaco');
+        var container = null;
+        for (var c = 0; c < containers.length; c++) {
+          if (containers[c].offsetParent !== null) { container = containers[c]; break; }
+        }
+        if (!container) container = containers[0];
         if (!container) return null;
         var el = container;
         var fiberKey;
@@ -716,7 +721,14 @@ describe('TradingView MCP — Full E2E (70 tools)', () => {
             var env = current.memoizedProps.value.monacoEnv;
             if (env.editor && typeof env.editor.getEditors === 'function') {
               var editors = env.editor.getEditors();
-              if (editors.length > 0) return { editor: editors[0], env: env };
+              var chosen = null;
+              for (var e = 0; e < editors.length; e++) {
+                var dom = editors[e].getDomNode && editors[e].getDomNode();
+                if (!dom) continue;
+                if (dom === container) { chosen = editors[e]; break; }
+                if (!chosen && dom.offsetParent !== null) chosen = editors[e];
+              }
+              if (chosen) return { editor: chosen, env: env };
             }
           }
           current = current.return;

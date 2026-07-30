@@ -6,9 +6,17 @@
 import { evaluate, evaluateAsync, getClient } from '../connection.js';
 
 // ── Monaco finder (injected into TV page) ──
+// TV never disposes old Monaco instances: getEditors() accumulates every editor
+// ever created this session (mostly detached zombies). Never take editors[0] —
+// match the editor whose DOM node is the currently visible editor container.
 const FIND_MONACO = `
   (function findMonacoEditor() {
-    var container = document.querySelector('.monaco-editor.pine-editor-monaco');
+    var containers = document.querySelectorAll('.monaco-editor.pine-editor-monaco');
+    var container = null;
+    for (var c = 0; c < containers.length; c++) {
+      if (containers[c].offsetParent !== null) { container = containers[c]; break; }
+    }
+    if (!container) container = containers[0];
     if (!container) return null;
     var el = container;
     var fiberKey;
@@ -26,7 +34,14 @@ const FIND_MONACO = `
         var env = current.memoizedProps.value.monacoEnv;
         if (env.editor && typeof env.editor.getEditors === 'function') {
           var editors = env.editor.getEditors();
-          if (editors.length > 0) return { editor: editors[0], env: env };
+          var chosen = null;
+          for (var e = 0; e < editors.length; e++) {
+            var dom = editors[e].getDomNode && editors[e].getDomNode();
+            if (!dom) continue;
+            if (dom === container) { chosen = editors[e]; break; }
+            if (!chosen && dom.offsetParent !== null) chosen = editors[e];
+          }
+          if (chosen) return { editor: chosen, env: env };
         }
       }
       current = current.return;
@@ -291,6 +306,7 @@ export async function compile() {
       var fallback = null;
       var saveBtn = null;
       for (var i = 0; i < btns.length; i++) {
+        if (btns[i].offsetParent === null) continue;
         var text = btns[i].textContent.trim();
         if (/save and add to chart/i.test(text)) {
           btns[i].click();
@@ -299,7 +315,7 @@ export async function compile() {
         if (!fallback && /^(Add to chart|Update on chart)/i.test(text)) {
           fallback = btns[i];
         }
-        if (!saveBtn && btns[i].className.indexOf('saveButton') !== -1 && btns[i].offsetParent !== null) {
+        if (!saveBtn && btns[i].className.indexOf('saveButton') !== -1) {
           saveBtn = btns[i];
         }
       }
@@ -310,6 +326,12 @@ export async function compile() {
   `);
 
   if (!clicked) {
+    await evaluate(`
+      (function() {
+        var m = ${FIND_MONACO};
+        if (m) m.editor.focus();
+      })()
+    `);
     const c = await getClient();
     await c.Input.dispatchKeyEvent({ type: 'keyDown', modifiers: 2, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await c.Input.dispatchKeyEvent({ type: 'keyUp', key: 'Enter', code: 'Enter' });
@@ -347,6 +369,13 @@ export async function getErrors() {
 export async function save() {
   const editorReady = await ensurePineEditorOpen();
   if (!editorReady) throw new Error('Could not open Pine Editor.');
+
+  await evaluate(`
+    (function() {
+      var m = ${FIND_MONACO};
+      if (m) m.editor.focus();
+    })()
+  `);
 
   const c = await getClient();
   await c.Input.dispatchKeyEvent({ type: 'keyDown', modifiers: 2, key: 's', code: 'KeyS', windowsVirtualKeyCode: 83 });
@@ -447,6 +476,7 @@ export async function smartCompile() {
       var updateBtn = null;
       var saveBtn = null;
       for (var i = 0; i < btns.length; i++) {
+        if (btns[i].offsetParent === null) continue;
         var text = btns[i].textContent.trim();
         if (/save and add to chart/i.test(text)) {
           btns[i].click();
@@ -454,7 +484,7 @@ export async function smartCompile() {
         }
         if (!addBtn && /^add to chart$/i.test(text)) addBtn = btns[i];
         if (!updateBtn && /^update on chart$/i.test(text)) updateBtn = btns[i];
-        if (!saveBtn && btns[i].className.indexOf('saveButton') !== -1 && btns[i].offsetParent !== null) saveBtn = btns[i];
+        if (!saveBtn && btns[i].className.indexOf('saveButton') !== -1) saveBtn = btns[i];
       }
       if (addBtn) { addBtn.click(); return 'Add to chart'; }
       if (updateBtn) { updateBtn.click(); return 'Update on chart'; }
@@ -464,6 +494,12 @@ export async function smartCompile() {
   `);
 
   if (!buttonClicked) {
+    await evaluate(`
+      (function() {
+        var m = ${FIND_MONACO};
+        if (m) m.editor.focus();
+      })()
+    `);
     const c = await getClient();
     await c.Input.dispatchKeyEvent({ type: 'keyDown', modifiers: 2, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await c.Input.dispatchKeyEvent({ type: 'keyUp', key: 'Enter', code: 'Enter' });
