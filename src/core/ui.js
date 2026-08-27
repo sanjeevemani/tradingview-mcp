@@ -32,35 +32,64 @@ export async function openPanel({ panel, action }) {
   const isBottomPanel = panel === 'pine-editor' || panel === 'strategy-tester';
   if (isBottomPanel) {
     const widgetName = panel === 'pine-editor' ? 'pine-editor' : 'backtesting';
-    const result = await evaluate(`
+    // bwb.isVisible() is the reactive ground truth for the bottom bar; combine it
+    // with a check that THIS panel's content is actually on screen. A bare
+    // element-presence check lies -- the monaco element stays mounted (just
+    // collapsed) after the panel closes, so it alone reports a stale "open".
+    const readState = `
       (function() {
-        var bwb = window.TradingView && window.TradingView.bottomWidgetBar;
-        if (!bwb) return { error: 'bottomWidgetBar not available' };
         var panel = ${JSON.stringify(panel)};
-        var widgetName = ${JSON.stringify(widgetName)};
-        var action = ${JSON.stringify(action)};
-        var bottomArea = document.querySelector('[class*="layout__area--bottom"]');
-        var isOpen = !!(bottomArea && bottomArea.offsetHeight > 50);
-        if (panel === 'pine-editor') { var monacoEl = document.querySelector('.monaco-editor.pine-editor-monaco'); isOpen = isOpen && !!monacoEl; }
-        if (panel === 'strategy-tester') { var stratPanel = document.querySelector('[data-name="backtesting"]') || document.querySelector('[class*="strategyReport"]'); isOpen = isOpen && !!(stratPanel && stratPanel.offsetParent); }
-        var performed = 'none';
-        if (action === 'open' || (action === 'toggle' && !isOpen)) {
-          if (panel === 'pine-editor') { if (typeof bwb.activateScriptEditorTab === 'function') bwb.activateScriptEditorTab(); else if (typeof bwb.showWidget === 'function') bwb.showWidget(widgetName); }
-          else { if (typeof bwb.showWidget === 'function') bwb.showWidget(widgetName); }
-          performed = 'opened';
-        } else if (action === 'close' || (action === 'toggle' && isOpen)) {
-          // hideWidget(name) was removed in newer TradingView builds; fall back to
-          // close() (minimizes the bottom panel) and then hide() (hides the bar).
-          if (typeof bwb.hideWidget === 'function') bwb.hideWidget(widgetName);
-          else if (typeof bwb.close === 'function') bwb.close();
-          else if (typeof bwb.hide === 'function') bwb.hide();
-          performed = 'closed';
+        var bwb = window.TradingView && window.TradingView.bottomWidgetBar;
+        if (!bwb) return null;
+        var barOpen;
+        try { barOpen = !!bwb.isVisible().value(); } catch (e) {
+          var bottomArea = document.querySelector('[class*="layout__area--bottom"]');
+          barOpen = !!(bottomArea && bottomArea.offsetHeight > 50);
         }
-        return { was_open: isOpen, performed: performed };
-      })()
-    `);
-    if (result && result.error) throw new Error(result.error);
-    return { success: true, panel, action, was_open: result?.was_open ?? false, performed: result?.performed ?? 'unknown' };
+        if (!barOpen) return false;
+        if (panel === 'pine-editor') {
+          var m = document.querySelector('.monaco-editor.pine-editor-monaco');
+          return !!(m && m.offsetParent);
+        }
+        if (panel === 'strategy-tester') {
+          var sp = document.querySelector('[data-name="backtesting"]')
+            || document.querySelector('[class*="strategyReport"]');
+          return !!(sp && sp.offsetParent);
+        }
+        return barOpen;
+      })()`;
+    const wasOpen = await evaluate(readState);
+    if (wasOpen === null) throw new Error('bottomWidgetBar not available');
+
+    const wantOpen = action === 'open' ? true : action === 'close' ? false : !wasOpen;
+    if (wantOpen !== wasOpen) {
+      await evaluate(`
+        (function() {
+          var bwb = window.TradingView.bottomWidgetBar;
+          var panel = ${JSON.stringify(panel)};
+          var widgetName = ${JSON.stringify(widgetName)};
+          if (${wantOpen}) {
+            if (panel === 'pine-editor' && typeof bwb.activateScriptEditorTab === 'function') bwb.activateScriptEditorTab();
+            else if (typeof bwb.showWidget === 'function') bwb.showWidget(widgetName);
+          } else {
+            // try each close API this build might expose, in order of specificity
+            if (typeof bwb.hideWidget === 'function') bwb.hideWidget(widgetName);
+            else if (typeof bwb.hide === 'function') bwb.hide();
+            else if (typeof bwb.close === 'function') bwb.close();
+          }
+        })()
+      `);
+    }
+
+    // The bar animates; poll isVisible() until it settles or ~1s elapses.
+    let isOpen = wasOpen;
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      isOpen = await evaluate(readState);
+      if (isOpen === wantOpen) break;
+    }
+    const performed = isOpen === wasOpen ? 'no_change' : isOpen ? 'opened' : 'closed';
+    return { success: true, panel, action, was_open: wasOpen, is_open: isOpen, performed };
   } else {
     // Newer TV builds renamed the right-rail buttons (watchlist is now
     // data-name="base", aria "Watchlist, details, and news"; alerts is
