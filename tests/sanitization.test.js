@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { safeString, requireFinite } from '../src/connection.js';
+import { safeString, requireFinite, withTimeout } from '../src/connection.js';
 import { setSymbol, setTimeframe, setType, manageIndicator, setVisibleRange } from '../src/core/chart.js';
 import { drawShape } from '../src/core/drawing.js';
 
@@ -326,5 +326,38 @@ describe('path traversal prevention', () => {
   it('batch.js strips path separators from filename', () => {
     const source = readFileSync(new URL('../src/core/batch.js', import.meta.url), 'utf8');
     assert.ok(source.includes(".replace(/[\\/\\\\]/g, '_')"));
+  });
+});
+
+// ── withTimeout() ────────────────────────────────────────────────────────
+
+describe('withTimeout()', () => {
+  it('resolves with the promise value when it settles first', async () => {
+    const v = await withTimeout(Promise.resolve('ok'), 1000, 'fast');
+    assert.equal(v, 'ok');
+  });
+
+  it('rejects with a labelled error when the promise is too slow', async () => {
+    const slow = new Promise(r => setTimeout(() => r('late'), 100));
+    await assert.rejects(
+      withTimeout(slow, 10, 'slow op'),
+      /slow op timed out after 10ms/,
+    );
+  });
+
+  it('propagates the promise rejection when it rejects first', async () => {
+    await assert.rejects(
+      withTimeout(Promise.reject(new Error('boom')), 1000, 'x'),
+      /boom/,
+    );
+  });
+
+  it('clears the timer so a resolved race leaves nothing pending', async () => {
+    // if the timer weren't cleared, this test file would hang ~5s past completion
+    const before = process.getActiveResourcesInfo().filter(r => r === 'Timeout').length;
+    await withTimeout(Promise.resolve(1), 5000, 'x');
+    await new Promise(r => setImmediate(r));
+    const after = process.getActiveResourcesInfo().filter(r => r === 'Timeout').length;
+    assert.ok(after <= before, 'timer was cleared');
   });
 });

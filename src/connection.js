@@ -9,6 +9,9 @@ export const CDP_HOST = process.env.TV_CDP_HOST || process.env.CDP_HOST || '127.
 export const CDP_PORT = Number(process.env.TV_CDP_PORT || process.env.CDP_PORT) || 9222;
 const MAX_RETRIES = 5;
 const BASE_DELAY = 500;
+const EVAL_TIMEOUT = 30000;   // ceiling for a wedged renderer, not a perf budget — large Pine compiles/reads can take >15s
+const FETCH_TIMEOUT = 5000;
+const PROBE_TIMEOUT = 5000;   // liveness ping in getClient(); a half-dead client must not hang here
 
 // Known direct API paths discovered via live probing (see PROBE_RESULTS.md)
 const KNOWN_PATHS = {
@@ -50,11 +53,24 @@ export function requireFinite(value, name) {
   return n;
 }
 
+// Races a promise against a rejecting timer so a stuck CDP/network call can't hang forever.
+export function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export async function getClient() {
   if (client) {
     try {
-      // Quick liveness check
-      await client.Runtime.evaluate({ expression: '1', returnByValue: true });
+      // Quick liveness check — time-bounded so a half-dead client can't hang here
+      await withTimeout(
+        client.Runtime.evaluate({ expression: '1', returnByValue: true }),
+        PROBE_TIMEOUT,
+        'CDP liveness probe'
+      );
       return client;
     } catch {
       client = null;
@@ -108,7 +124,7 @@ export async function reconnectTo(targetId) {
 }
 
 async function findChartTarget() {
-  const resp = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`);
+  const resp = await withTimeout(fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`), FETCH_TIMEOUT, 'CDP target list');
   const targets = await resp.json();
   // Prefer targets with tradingview.com/chart in the URL
   return targets.find(t => t.type === 'page' && /tradingview\.com\/chart/i.test(t.url))
@@ -117,7 +133,7 @@ async function findChartTarget() {
 }
 
 async function findTargetById(id) {
-  const resp = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`);
+  const resp = await withTimeout(fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`), FETCH_TIMEOUT, 'CDP target list');
   const targets = await resp.json();
   return targets.find(t => t.id === id) || null;
 }
@@ -131,12 +147,16 @@ export async function getTargetInfo() {
 
 export async function evaluate(expression, opts = {}) {
   const c = await getClient();
-  const result = await c.Runtime.evaluate({
-    expression,
-    returnByValue: true,
-    awaitPromise: opts.awaitPromise ?? false,
-    ...opts,
-  });
+  const result = await withTimeout(
+    c.Runtime.evaluate({
+      expression,
+      returnByValue: true,
+      awaitPromise: opts.awaitPromise ?? false,
+      ...opts,
+    }),
+    opts.timeout ?? EVAL_TIMEOUT,
+    'Runtime.evaluate'
+  );
   if (result.exceptionDetails) {
     const msg = result.exceptionDetails.exception?.description
       || result.exceptionDetails.text
@@ -147,7 +167,7 @@ export async function evaluate(expression, opts = {}) {
 }
 
 export async function evaluateAsync(expression) {
-  return evaluate(expression, { awaitPromise: true });
+  return evaluate(expression, { timeout: 30000, awaitPromise: true });
 }
 
 export async function disconnect() {
