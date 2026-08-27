@@ -2,6 +2,7 @@
  * Core health/discovery/launch logic.
  */
 import { getClient, getTargetInfo, evaluate, CDP_HOST, CDP_PORT } from '../connection.js';
+import { BOTTOM_PANEL_STATE } from './ui.js';
 import { existsSync, cpSync, rmSync, readdirSync } from 'fs';
 import { execSync, spawn } from 'child_process';
 import { dirname, basename, join } from 'path';
@@ -137,9 +138,7 @@ export async function uiState() {
       var right = document.querySelector('[class*="layout__area--right"]');
       ui.right_panel = { open: !!(right && right.offsetWidth > 50), width: right ? right.offsetWidth : 0 };
       var monacoEl = document.querySelector('.monaco-editor.pine-editor-monaco');
-      ui.pine_editor = { open: !!monacoEl, width: monacoEl ? monacoEl.offsetWidth : 0, height: monacoEl ? monacoEl.offsetHeight : 0 };
-      var stratPanel = document.querySelector('[data-name="backtesting"]') || document.querySelector('[class*="strategyReport"]');
-      ui.strategy_tester = { open: !!(stratPanel && stratPanel.offsetParent) };
+      ui.pine_editor = { width: monacoEl ? monacoEl.offsetWidth : 0, height: monacoEl ? monacoEl.offsetHeight : 0 };
       var widgetbar = document.querySelector('[data-name="widgetbar-wrap"]');
       ui.widgetbar = { open: !!(widgetbar && widgetbar.offsetWidth > 50) };
       ui.buttons = {};
@@ -195,6 +194,18 @@ export async function uiState() {
       return ui;
     })()
   `);
+
+  // Bottom-panel open state comes from the bottomWidgetBar API, not DOM
+  // selectors — the collapsed panel's element stays mounted after it closes.
+  const bottom = await evaluate(BOTTOM_PANEL_STATE);
+  if (bottom) {
+    state.bottom_panel.active_widget = bottom.active;
+    state.pine_editor.open = bottom['pine-editor'];
+    state.strategy_tester = { open: bottom['strategy-tester'] };
+  } else {
+    state.pine_editor.open = false;
+    state.strategy_tester = { open: false };
+  }
 
   return { success: true, ...state };
 }
