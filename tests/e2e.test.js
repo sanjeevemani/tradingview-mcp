@@ -67,7 +67,17 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe('TradingView MCP — Full E2E (70 tools)', () => {
+// This suite drives a LIVE TradingView session: it injects source into the open
+// Pine editor and Ctrl+S's it (overwrites that script in cloud), and its Drawing
+// teardown calls removeAllShapes(). Opt in explicitly with TV_E2E_LIVE=1, and
+// only against a throwaway chart with no important Pine script open.
+const LIVE = process.env.TV_E2E_LIVE === '1' || process.env.TV_E2E_LIVE === 'true';
+if (!LIVE) {
+  console.error('[e2e] skipped — set TV_E2E_LIVE=1 to run (mutates the live TradingView session)');
+}
+const suite = LIVE ? describe : describe.skip;
+
+suite('TradingView MCP — Full E2E (70 tools)', () => {
 
   before(async () => {
     try {
