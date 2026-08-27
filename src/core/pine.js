@@ -380,10 +380,13 @@ export async function getConsole() {
   const editorReady = await ensurePineEditorOpen();
   if (!editorReady) throw new Error('Could not open Pine Editor.');
 
-  const entries = await evaluate(`
+  const out = await evaluate(`
     (function() {
       var results = [];
       var rows = document.querySelectorAll('[class*="consoleRow"], [class*="log-"], [class*="consoleLine"]');
+      // Did we find a plausible console container at all? Distinguishes
+      // "script logged nothing" from "the console panel isn't on screen".
+      var consoleEl = document.querySelector('[class*="consoleRow"], [class*="log-"], [class*="consoleLine"], [data-name*="console"], [class*="pine-console"], [class*="tv-script-messages"]');
       if (rows.length === 0) {
         var bottomArea = document.querySelector('[class*="layout__area--bottom"]')
           || document.querySelector('[class*="bottom-widgetbar-content"]');
@@ -419,11 +422,16 @@ export async function getConsole() {
         else if (/warn/i.test(cls)) type = 'warning';
         results.push({ timestamp: ts, type: type, message: text });
       }
-      return results;
+      return { entries: results, console_found: !!consoleEl || results.length > 0 };
     })()
   `);
 
-  return { success: true, entries: entries || [], entry_count: entries?.length || 0 };
+  const entries = out?.entries || [];
+  const result = { success: true, entries, entry_count: entries.length, console_found: !!out?.console_found };
+  if (!result.console_found && entries.length === 0) {
+    result.note = 'Pine console panel not detected — cannot distinguish "no log output" from "console not open". Open the Pine editor console and retry.';
+  }
+  return result;
 }
 
 export async function smartCompile() {

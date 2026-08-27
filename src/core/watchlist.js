@@ -118,7 +118,20 @@ export async function get() {
 export async function add({ symbol }) {
   const c = await getClient();
   await ensureWatchlistOpen();
+  try {
+    return await _addInner(c, symbol);
+  } catch (err) {
+    // A failure partway through leaves the Add-symbol search box open; dismiss
+    // it so the next tool call isn't typing into a stray input. Best-effort.
+    try {
+      await c.Input.dispatchKeyEvent({ type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await c.Input.dispatchKeyEvent({ type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    } catch { /* ignore */ }
+    throw err;
+  }
+}
 
+async function _addInner(c, symbol) {
   const addClicked = await evaluate(`
     (function() {
       var btn = document.querySelector('[data-name="add-symbol-button"]')
