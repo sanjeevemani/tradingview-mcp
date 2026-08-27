@@ -3,6 +3,8 @@
  * All functions accept plain options objects and return plain JS objects.
  * They throw on error (callers catch and format).
  */
+import { writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { evaluate, evaluateAsync, getClient } from '../connection.js';
 
 // ── Monaco finder (injected into TV page) ──
@@ -49,6 +51,40 @@ const FIND_MONACO = `
     return null;
   })()
 `;
+
+// Local snapshots of the editor buffer taken right before any cloud write
+// (save / compile), so a bad save is always recoverable from disk.
+const BACKUP_DIR = fileURLToPath(new URL('../../.tradingview-mcp/pine-backups/', import.meta.url));
+const BACKUP_KEEP = 100; // ponytail: prune to the last N; bump if you need deeper history
+
+// Backup filename: <sortable-timestamp>__<script-name-or-untitled>__<reason>.pine
+// Exported for tests. `now` is injectable so the name is deterministic.
+export function _pineBackupName(source, reason, now = new Date()) {
+  const m = String(source).match(/(?:indicator|strategy|library)\s*\(\s*["']([^"']{1,60})/);
+  const slug = (m ? m[1] : 'untitled').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 40) || 'untitled';
+  return `${now.toISOString().replace(/[:.]/g, '-')}__${slug}__${reason}.pine`;
+}
+
+// Best-effort — never throws. A backup failure must not block the caller's
+// save/compile. Returns the file path written, or null.
+async function backupEditorSource(reason) {
+  try {
+    const source = await evaluate(`
+      (function() { var m = ${FIND_MONACO}; return m ? m.editor.getValue() : null; })()
+    `);
+    if (!source || source.length < 2) return null;
+    mkdirSync(BACKUP_DIR, { recursive: true });
+    const path = `${BACKUP_DIR}${_pineBackupName(source, reason)}`;
+    writeFileSync(path, source, 'utf8');
+    const files = readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.pine')).sort();
+    for (const f of files.slice(0, Math.max(0, files.length - BACKUP_KEEP))) {
+      try { unlinkSync(`${BACKUP_DIR}${f}`); } catch { /* already gone */ }
+    }
+    return path;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Opens the Pine Editor panel and waits for Monaco to become available.
@@ -300,6 +336,9 @@ export async function compile() {
   const editorReady = await ensurePineEditorOpen();
   if (!editorReady) throw new Error('Could not open Pine Editor.');
 
+  // compile() may click "Save and add to chart" — a cloud write. Snapshot first.
+  const backup = await backupEditorSource('compile');
+
   const clicked = await evaluate(`
     (function() {
       var btns = document.querySelectorAll('button');
@@ -338,7 +377,7 @@ export async function compile() {
   }
 
   await new Promise(r => setTimeout(r, 2000));
-  return { success: true, button_clicked: clicked || 'keyboard_shortcut', source: 'dom_fallback' };
+  return { success: true, button_clicked: clicked || 'keyboard_shortcut', source: 'dom_fallback', backup };
 }
 
 export async function getErrors() {
@@ -369,6 +408,8 @@ export async function getErrors() {
 export async function save() {
   const editorReady = await ensurePineEditorOpen();
   if (!editorReady) throw new Error('Could not open Pine Editor.');
+
+  const backup = await backupEditorSource('save');
 
   await evaluate(`
     (function() {
@@ -402,7 +443,7 @@ export async function save() {
 
   if (dialogHandled) await new Promise(r => setTimeout(r, 500));
 
-  return { success: true, action: dialogHandled ? 'saved_with_dialog' : 'Ctrl+S_dispatched' };
+  return { success: true, action: dialogHandled ? 'saved_with_dialog' : 'Ctrl+S_dispatched', backup };
 }
 
 export async function getConsole() {
@@ -458,6 +499,9 @@ export async function getConsole() {
 export async function smartCompile() {
   const editorReady = await ensurePineEditorOpen();
   if (!editorReady) throw new Error('Could not open Pine Editor.');
+
+  // may click "Save and add to chart" — a cloud write. Snapshot first.
+  const backup = await backupEditorSource('smart_compile');
 
   const studiesBefore = await evaluate(`
     (function() {
@@ -538,6 +582,7 @@ export async function smartCompile() {
     has_errors: errors?.length > 0,
     errors: errors || [],
     study_added: studyAdded,
+    backup,
   };
 }
 
