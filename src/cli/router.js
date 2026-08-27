@@ -3,6 +3,7 @@
  * Zero dependencies — uses only Node.js built-ins.
  */
 import { parseArgs } from 'node:util';
+import { disconnect } from '../connection.js';
 
 /** @type {Map<string, { description: string, options?: object, handler: Function, subcommands?: Map<string, object> }>} */
 const commands = new Map();
@@ -105,7 +106,7 @@ export async function run(argv) {
       }
       await execute(handler, values, positionals);
     } catch (err) {
-      handleError(err);
+      await handleError(err);
     }
   } else {
     handler = cmd.handler;
@@ -123,7 +124,7 @@ export async function run(argv) {
       }
       await execute(handler, values, positionals);
     } catch (err) {
-      handleError(err);
+      await handleError(err);
     }
   }
 }
@@ -132,19 +133,29 @@ async function execute(handler, values, positionals) {
   try {
     const result = await handler(values, positionals);
     console.log(JSON.stringify(result, null, 2));
-    process.exit(0);
+    await exit(0);
   } catch (err) {
-    handleError(err);
+    await handleError(err);
   }
 }
 
-function handleError(err) {
+// Exit by closing the CDP websocket and letting the event loop drain, rather
+// than calling process.exit(). An abrupt process.exit() after a Node fetch()
+// (undici keep-alive socket teardown) aborts on Windows/Node 24 — libuv
+// async.c:76 UV_HANDLE_CLOSING assertion, exit code 0xC0000409. Draining
+// naturally exits in ~1s once the socket is released.
+async function exit(code) {
+  process.exitCode = code;
+  try { await disconnect(); } catch { /* nothing to close */ }
+  // ponytail: 3s unref'd backstop if a handler leaves a handle open — force
+  // exit rather than hang the CLI forever. Raise it if a slow command trips it.
+  setTimeout(() => process.exit(code), 3000).unref();
+}
+
+async function handleError(err) {
   const message = err.message || String(err);
   // Connection failures get exit code 2
-  if (/CDP|connection|ECONNREFUSED|not running/i.test(message)) {
-    console.error(JSON.stringify({ success: false, error: message }, null, 2));
-    process.exit(2);
-  }
+  const code = /CDP|connection|ECONNREFUSED|not running/i.test(message) ? 2 : 1;
   console.error(JSON.stringify({ success: false, error: message }, null, 2));
-  process.exit(1);
+  await exit(code);
 }
