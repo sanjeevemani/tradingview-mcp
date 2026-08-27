@@ -9,8 +9,9 @@ export const CDP_HOST = process.env.TV_CDP_HOST || process.env.CDP_HOST || '127.
 export const CDP_PORT = Number(process.env.TV_CDP_PORT || process.env.CDP_PORT) || 9222;
 const MAX_RETRIES = 5;
 const BASE_DELAY = 500;
-const EVAL_TIMEOUT = 15000;
+const EVAL_TIMEOUT = 30000;   // ceiling for a wedged renderer, not a perf budget — large Pine compiles/reads can take >15s
 const FETCH_TIMEOUT = 5000;
+const PROBE_TIMEOUT = 5000;   // liveness ping in getClient(); a half-dead client must not hang here
 
 // Known direct API paths discovered via live probing (see PROBE_RESULTS.md)
 const KNOWN_PATHS = {
@@ -64,8 +65,12 @@ export function withTimeout(promise, ms, label) {
 export async function getClient() {
   if (client) {
     try {
-      // Quick liveness check
-      await client.Runtime.evaluate({ expression: '1', returnByValue: true });
+      // Quick liveness check — time-bounded so a half-dead client can't hang here
+      await withTimeout(
+        client.Runtime.evaluate({ expression: '1', returnByValue: true }),
+        PROBE_TIMEOUT,
+        'CDP liveness probe'
+      );
       return client;
     } catch {
       client = null;
