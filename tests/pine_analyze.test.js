@@ -7,6 +7,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { _pineBackupName } from '../src/core/pine.js';
 
 // Extracted analyze function matching the tool's logic
 function analyze(source) {
@@ -319,5 +320,38 @@ this_function_does_not_exist()`;
 
     // Empty source returns 400 — that's correct behavior
     assert.ok(response.status === 400 || response.status === 200, `Unexpected status: ${response.status}`);
+  });
+});
+
+describe('_pineBackupName — pre-write backup filenames', () => {
+  const t = new Date('2026-08-27T12:34:56.789Z');
+  const stamp = '2026-08-27T12-34-56-789Z';
+
+  it('uses the declared script name', () => {
+    assert.equal(
+      _pineBackupName('//@version=6\nindicator("Golden Gate", overlay=true)\nplot(close)', 'save', t),
+      `${stamp}__Golden_Gate__save.pine`,
+    );
+  });
+
+  it('handles strategy() and library() too', () => {
+    assert.equal(_pineBackupName("strategy('My Bot')", 'compile', t), `${stamp}__My_Bot__compile.pine`);
+    assert.equal(_pineBackupName('library("utils")', 'save', t), `${stamp}__utils__save.pine`);
+  });
+
+  it('falls back to "untitled" when there is no declaration', () => {
+    assert.equal(_pineBackupName('plot(close)', 'smart_compile', t), `${stamp}__untitled__smart_compile.pine`);
+  });
+
+  it('sanitizes and caps the slug, never empty', () => {
+    const name = _pineBackupName('indicator("../../etc/passwd   <x>")', 'save', t);
+    assert.ok(/^[0-9TZ_.-]+__[a-zA-Z0-9._-]+__save\.pine$/.test(name), name);
+    assert.ok(!name.includes('/'));
+  });
+
+  it('timestamps sort chronologically as strings', () => {
+    const a = _pineBackupName('plot(close)', 'save', new Date('2026-01-01T00:00:00Z'));
+    const b = _pineBackupName('plot(close)', 'save', new Date('2026-12-31T23:59:59Z'));
+    assert.ok(a < b);
   });
 });
