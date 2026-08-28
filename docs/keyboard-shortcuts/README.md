@@ -137,16 +137,32 @@ in Settings → Hotkeys.
 
 ## Driving shortcuts over CDP (this MCP)
 
+Use the **`send_shortcut`** tool:
+
+```
+send_shortcut { keys: "Ctrl+T", target: "app" }     # new tab
+send_shortcut { keys: "/",       target: "chart" }   # -> refused: bare key
+send_shortcut { keys: "Alt+H",   target: "chart" }   # horizontal line tool
+send_shortcut { keys: "Escape",  target: "chart" }   # named key, ok bare
+```
+
+- `target: "app"` routes to the **shell window** (tab/window shortcuts).
+- `target: "chart"` (default) routes to the **chart** renderer.
+- Bare single letter/number/punctuation keys are **refused** — they type into
+  the chart (symbol search / interval change / dialog). Use a modifier or a
+  named key (`Escape`, `Enter`, `ArrowDown`, `PageUp`, `F5`, …).
+
+### Why the target matters
+
 Verified 2026-08-28 (Desktop 3.4.0). TradingView Desktop routes shortcuts through
 **web content**, not native OS menu accelerators — but each shortcut is only
-handled by *one* window's renderer, so `Input.dispatchKeyEvent` must target the
-right CDP page:
+handled by *one* window's renderer, so the keystroke must reach the right page:
 
-| Shortcut group | Target to inject into |
+| Shortcut group | Handled by |
 |---|---|
-| App / window / **tab** management (`Ctrl+T`, `Ctrl+W`, `Ctrl+PgUp/PgDn`, `Ctrl+1-9`, `Ctrl+Shift+Tab`) | the **shell window** — the `app/window/index.html` page whose DOM contains the tab strip (`[class*="tab"]`) |
-| Chart hotkeys (`/`, `Alt+*`, arrows, `Ctrl+S`, …) | the **chart** page target |
-| Pine Editor hotkeys | the chart page target, editor focused |
+| App / window / **tab** management (`Ctrl+T`, `Ctrl+W`, `Ctrl+PgUp/PgDn`, `Ctrl+1-9`, `Ctrl+Shift+Tab`) | the **shell window** (`app/window/index.html`, holds the tab strip) → `target: "app"` |
+| Chart hotkeys (`/`, `Alt+*`, arrows, `Ctrl+S`, …) | the **chart** page → `target: "chart"` |
+| Pine Editor hotkeys | the chart page, editor focused → `target: "chart"` |
 
 `Input.dispatchKeyEvent` needs `{ modifiers, key, code, windowsVirtualKeyCode }`
 (Ctrl = modifiers `2`, Shift `8`, Alt `1`). For letter/number/`.` keys also send a

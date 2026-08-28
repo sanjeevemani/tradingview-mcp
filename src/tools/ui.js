@@ -44,6 +44,17 @@ export function registerUiTools(server) {
     catch (err) { return jsonResult({ success: false, error: err.message }, true); }
   });
 
+  server.tool('send_shortcut',
+    'Send a TradingView Desktop keyboard shortcut. target "chart" = chart hotkeys (/, Alt+H, Ctrl+S, …); target "app" = window/tab shortcuts (Ctrl+T, Ctrl+W, Ctrl+PgDn, Ctrl+1-9, Ctrl+Tab) which do nothing if sent to the chart. Bare single letter/number/punctuation keys are refused (they hijack the chart with symbol search / interval change); add a modifier or use a named key (Escape, ArrowDown, F5, …).',
+    {
+      keys: z.string().describe('Shortcut, "+"-separated, e.g. "Ctrl+T", "Alt+H", "Ctrl+Shift+Tab", "Escape", "F5"'),
+      target: z.enum(['chart', 'app']).optional().describe('"chart" (default) for chart hotkeys, "app" for window/tab shortcuts'),
+    },
+    async ({ keys, target }) => {
+      try { return jsonResult(await core.sendShortcut({ keys, target })); }
+      catch (err) { return jsonResult({ success: false, error: err.message }, true); }
+    });
+
   server.tool('ui_type_text', 'Type text into the currently focused input/textarea element', {
     text: z.string().describe('Text to type into the focused element'),
   }, async ({ text }) => {
