@@ -152,10 +152,20 @@ send_shortcut { keys: "Escape",  target: "chart" }   # named key, ok bare
   the chart (symbol search / interval change / dialog). Use a modifier or a
   named key (`Escape`, `Enter`, `ArrowDown`, `PageUp`, `F5`, …).
 
-Smoke-tested live 2026-08-28: bare-key refusal, `Escape`, `Ctrl+2` (app →
-tab switch), `Alt+G` (chart → Go-to dialog) all work. **`Ctrl+Tab` /
-`Ctrl+PageDown`/`Up` via synthetic input are unreliable** (they sometimes
-don't switch); `Ctrl+1`–`Ctrl+9` are the dependable way to jump tabs.
+### Smoke test (2026-08-28, via the MCP tool)
+
+| Shortcut | Works? |
+|---|---|
+| bare `b` / `/` | ✅ refused with a clear error |
+| `Escape` (chart) | ✅ closes dialogs |
+| `Alt+G`, `/`, `.` (chart) | ✅ open their dialogs |
+| `Ctrl+1`–`Ctrl+9` (app) | ✅ jump to that tab |
+| `Ctrl+Tab`, `Ctrl+PageDown`/`Up` (app) | ❌ do **not** switch — synthetic Ctrl+Tab isn't honoured; use `Ctrl+1`–`9` |
+| `Alt+H` and other **drawing-tool** hotkeys (chart) | ❌ don't arm the tool — the handler needs element-level focus CDP injection can't give. Use `draw_shape` instead. |
+
+Rule of thumb: **dialog-opening** and **tab-number** shortcuts work; **stateful
+tool/mode** shortcuts (drawing tools, `Ctrl+Tab`) don't. For those, use the
+dedicated MCP tools (`draw_shape`, `tab_switch`).
 
 ### Why the target matters
 
