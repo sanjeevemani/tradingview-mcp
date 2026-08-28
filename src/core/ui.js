@@ -107,12 +107,17 @@ export async function sendShortcut({ keys, target = 'chart' }) {
 
   if (target === 'app') {
     await withShellClient(async (c) => {
+      // The shell renderer only handles the keystroke when it's the focused
+      // target — bringToFront needs the Page domain enabled first.
+      await c.Page.enable().catch(() => {});
       await c.Page.bringToFront().catch(() => {});
       await c.Input.dispatchKeyEvent(down);
       await c.Input.dispatchKeyEvent(up);
     });
   } else {
     const c = await getClient();
+    // The chart renderer only handles the keystroke when its tab is frontmost.
+    await c.Page.bringToFront().catch(() => {});
     await c.Input.dispatchKeyEvent(down);
     await c.Input.dispatchKeyEvent(up);
   }
