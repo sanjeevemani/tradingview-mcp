@@ -2,6 +2,133 @@
  * Core UI automation logic.
  */
 import { evaluate, evaluateAsync, getClient } from '../connection.js';
+import { withShellClient } from './tab.js';
+
+// --- send_shortcut -----------------------------------------------------------
+
+const MOD_BITS = { alt: 1, ctrl: 2, meta: 4, cmd: 4, win: 4, shift: 8 };
+
+// Keys that are safe to send with no modifier — they don't type into the chart
+// or trigger symbol search / interval change / a dialog.
+const NAMED_KEYS = {
+  Enter: { code: 'Enter', vk: 13 }, Escape: { code: 'Escape', vk: 27 }, Tab: { code: 'Tab', vk: 9 },
+  Backspace: { code: 'Backspace', vk: 8 }, Delete: { code: 'Delete', vk: 46 }, Insert: { code: 'Insert', vk: 45 },
+  ArrowUp: { code: 'ArrowUp', vk: 38 }, ArrowDown: { code: 'ArrowDown', vk: 40 },
+  ArrowLeft: { code: 'ArrowLeft', vk: 37 }, ArrowRight: { code: 'ArrowRight', vk: 39 },
+  Home: { code: 'Home', vk: 36 }, End: { code: 'End', vk: 35 },
+  PageUp: { code: 'PageUp', vk: 33 }, PageDown: { code: 'PageDown', vk: 34 },
+  Space: { code: 'Space', vk: 32 },
+  F1: { code: 'F1', vk: 112 }, F2: { code: 'F2', vk: 113 }, F3: { code: 'F3', vk: 114 },
+  F4: { code: 'F4', vk: 115 }, F5: { code: 'F5', vk: 116 }, F6: { code: 'F6', vk: 117 },
+  F7: { code: 'F7', vk: 118 }, F8: { code: 'F8', vk: 119 }, F9: { code: 'F9', vk: 120 },
+  F10: { code: 'F10', vk: 121 }, F11: { code: 'F11', vk: 122 }, F12: { code: 'F12', vk: 123 },
+};
+
+// Printable single-char keys, usable ONLY with a modifier held.
+const PUNCT_KEYS = {
+  '.': { code: 'Period', vk: 190 }, ',': { code: 'Comma', vk: 188 }, '/': { code: 'Slash', vk: 191 },
+  '\\': { code: 'Backslash', vk: 220 }, '`': { code: 'Backquote', vk: 192 }, '-': { code: 'Minus', vk: 189 },
+  '=': { code: 'Equal', vk: 187 }, ';': { code: 'Semicolon', vk: 186 }, "'": { code: 'Quote', vk: 222 },
+  '[': { code: 'BracketLeft', vk: 219 }, ']': { code: 'BracketRight', vk: 221 },
+};
+
+const NAMED_KEY_LOOKUP = new Map(Object.keys(NAMED_KEYS).map(k => [k.toLowerCase(), k]));
+
+/** Parse "Ctrl+Shift+Tab" → { modifiers:['ctrl','shift'], key:'Tab' }. */
+function parseCombo(keys) {
+  const parts = String(keys).split('+').map(p => p.trim()).filter(Boolean);
+  if (!parts.length) throw new Error('Empty shortcut');
+  const keyTok = parts.pop();
+  const modifiers = parts.map(p => p.toLowerCase());
+  for (const m of modifiers) {
+    if (!(m in MOD_BITS)) throw new Error(`Unknown modifier "${m}" — use ctrl, alt, shift, meta`);
+  }
+  return { modifiers, keyTok };
+}
+
+/** Resolve a key token to { key, code, vk }, enforcing the no-bare-key rule. */
+function resolveKey(keyTok, hasModifier) {
+  const named = NAMED_KEY_LOOKUP.get(keyTok.toLowerCase());
+  if (named) return { key: named, ...NAMED_KEYS[named] };
+
+  if (keyTok.length !== 1) throw new Error(`Unknown key "${keyTok}"`);
+
+  const isAlnum = /^[a-z0-9]$/i.test(keyTok);
+  const punct = PUNCT_KEYS[keyTok];
+  if (!isAlnum && !punct) throw new Error(`Unsupported key "${keyTok}"`);
+
+  if (!hasModifier) {
+    throw new Error(
+      `Bare "${keyTok}" is refused: single letter/number/punctuation keys with no modifier ` +
+      `type into the chart (symbol search, interval change, or open a dialog). ` +
+      `Add a modifier (e.g. "Ctrl+${keyTok}") or use a named key (Escape, Enter, ArrowDown, F5, …).`
+    );
+  }
+
+  if (isAlnum) {
+    const up = keyTok.toUpperCase();
+    return /[0-9]/.test(up)
+      ? { key: keyTok, code: `Digit${up}`, vk: up.charCodeAt(0) }
+      : { key: keyTok.toLowerCase(), code: `Key${up}`, vk: up.charCodeAt(0) };
+  }
+  return { key: keyTok, ...punct };
+}
+
+/**
+ * Pure: parse + validate a shortcut string into CDP key-event fields.
+ * Throws on unknown keys/modifiers and on bare single-char keys.
+ */
+export function resolveShortcut(keys) {
+  const { modifiers, keyTok } = parseCombo(keys);
+  const resolved = resolveKey(keyTok, modifiers.length > 0);
+  const mod = modifiers.reduce((m, name) => m | MOD_BITS[name], 0);
+  return { modifiers, mod, key: resolved.key, code: resolved.code, vk: resolved.vk };
+}
+
+/**
+ * Send a keyboard shortcut to TradingView Desktop.
+ *
+ * target 'chart' → the chart renderer (chart hotkeys: /, Alt+*, Ctrl+S, …)
+ * target 'app'   → the shell window that owns the tab strip (Ctrl+T/W/PgUp/PgDn,
+ *                  Ctrl+1-9, Ctrl+Tab, Ctrl+,) — these do nothing sent to 'chart'.
+ *
+ * Bare single alphanumeric / punctuation keys are refused (they hijack the
+ * chart). Named keys and any modified combo are allowed.
+ */
+export async function sendShortcut({ keys, target = 'chart' }) {
+  const { modifiers, mod, key, code, vk } = resolveShortcut(keys);
+  const resolved = { key, code, vk };
+
+  const down = {
+    type: 'rawKeyDown', modifiers: mod, key: resolved.key,
+    code: resolved.code, windowsVirtualKeyCode: resolved.vk, nativeVirtualKeyCode: resolved.vk,
+  };
+  const up = { ...down, type: 'keyUp' };
+
+  if (target === 'app') {
+    await withShellClient(async (c) => {
+      // The shell renderer only handles the keystroke when it's the focused
+      // target — bringToFront needs the Page domain enabled first.
+      await c.Page.enable().catch(() => {});
+      await c.Page.bringToFront().catch(() => {});
+      await c.Input.dispatchKeyEvent(down);
+      await c.Input.dispatchKeyEvent(up);
+    });
+  } else {
+    const c = await getClient();
+    // The chart renderer only handles the keystroke when its tab is frontmost.
+    await c.Page.bringToFront().catch(() => {});
+    await c.Input.dispatchKeyEvent(down);
+    await c.Input.dispatchKeyEvent(up);
+  }
+
+  return {
+    success: true,
+    keys,
+    target,
+    resolved: { modifiers, key: resolved.key, code: resolved.code },
+  };
+}
 
 export async function click({ by, value }) {
   const escaped = JSON.stringify(value);

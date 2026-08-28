@@ -78,6 +78,7 @@ Use `study_filter` parameter to target a specific indicator by name substring (e
 - `ui_click` → click buttons by aria-label, text, or data-name
 - `layout_switch` → load a saved layout by name
 - `ui_fullscreen` → toggle fullscreen
+- `send_shortcut` → keyboard shortcut. `target:"chart"` for chart hotkeys (`/`, `Alt+H`, `Ctrl+S`), `target:"app"` for window/tab shortcuts (`Ctrl+T`, `Ctrl+W`, `Ctrl+PgDn`, `Ctrl+1`-`9`). Bare letter/number/punct keys are refused (they hijack the chart); use a modifier or a named key (`Escape`, `ArrowDown`, `F5`).
 - `capture_screenshot` → take a screenshot (regions: "full", "chart", "strategy_tester")
 
 ### "TradingView isn't running"

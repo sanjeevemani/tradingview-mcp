@@ -36,11 +36,14 @@ export async function list() {
 }
 
 /**
- * Run fn with a CDP client attached to the Electron shell window that owns
+ * Run fn with a raw CDP client attached to the Electron shell window that owns
  * the tab bar. There can be several app/window/index.html targets; the shell
- * is the one whose DOM actually contains `.tabs-container .tab`.
+ * is the one whose DOM actually contains the tab strip. The client is closed
+ * after fn resolves. Use this when you need Input.dispatchKeyEvent /
+ * dispatchMouseEvent against the shell (e.g. app-level keyboard shortcuts);
+ * for DOM-only work use withShell.
  */
-async function withShell(fn) {
+export async function withShellClient(fn) {
   const resp = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`);
   const targets = await resp.json();
   const candidates = targets.filter(t => t.type === 'page' && /\/window\/index\.html/i.test(t.url || ''));
@@ -50,16 +53,17 @@ async function withShell(fn) {
     try {
       c = await CDP({ host: CDP_HOST, port: CDP_PORT, target: cand.id });
       const probe = await c.Runtime.evaluate({
-        expression: `!!document.querySelector('.tabs-container .tab')`,
+        // `.tabs-container .tab` is the historical selector; the looser fallback
+        // survives class-name churn across Desktop versions.
+        expression: `!!document.querySelector('.tabs-container .tab, [class*="tabs-container" i] [class*="tab" i]')`,
         returnByValue: true,
       });
       if (probe.result?.value) {
-        const out = await fn(async (expression) => {
-          const { result } = await c.Runtime.evaluate({ expression, returnByValue: true });
-          return result?.value;
-        });
-        await c.close();
-        return out;
+        try {
+          return await fn(c);
+        } finally {
+          try { await c.close(); } catch { /* already gone */ }
+        }
       }
       await c.close();
     } catch {
@@ -67,6 +71,16 @@ async function withShell(fn) {
     }
   }
   throw new Error('TradingView shell window (tab bar) not found. Is this TradingView Desktop with tabs?');
+}
+
+/**
+ * Run fn with an eval helper bound to the shell window (DOM reads/clicks only).
+ */
+async function withShell(fn) {
+  return withShellClient((c) => fn(async (expression) => {
+    const { result } = await c.Runtime.evaluate({ expression, returnByValue: true });
+    return result?.value;
+  }));
 }
 
 /** Check whether a CDP page target is the visible one. */
