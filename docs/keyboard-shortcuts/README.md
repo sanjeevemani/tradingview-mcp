@@ -152,6 +152,11 @@ send_shortcut { keys: "Escape",  target: "chart" }   # named key, ok bare
   the chart (symbol search / interval change / dialog). Use a modifier or a
   named key (`Escape`, `Enter`, `ArrowDown`, `PageUp`, `F5`, …).
 
+Smoke-tested live 2026-08-28: bare-key refusal, `Escape`, `Ctrl+2` (app →
+tab switch), `Alt+G` (chart → Go-to dialog) all work. **`Ctrl+Tab` /
+`Ctrl+PageDown`/`Up` via synthetic input are unreliable** (they sometimes
+don't switch); `Ctrl+1`–`Ctrl+9` are the dependable way to jump tabs.
+
 ### Why the target matters
 
 Verified 2026-08-28 (Desktop 3.4.0). TradingView Desktop routes shortcuts through
